@@ -1,0 +1,820 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Dyna-85 simulator</title>
+<meta name="claude:search" content="A working simulator of the Dyna-85 8085 trainer kit. Type monitor commands on its green screen: A to enter assembly instructions at an address, E to enter data, GO to run, D to display memory and R to show registers and flags. Shows live registers and a memory dump. Also known as an 8085 kit emulator or microprocessor lab simulator.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Chakra+Petch:wght@500;600;700&display=swap">
+<style>
+/* Layout: a lab bench. The kit sits at left (sticky on wide screens); the experiment sheet, registers and memory sit at right. */
+:root {
+  --bg: #e9ece6;
+  --surface: #ffffff;
+  --surface-2: #f2f4ef;
+  --fg: #16201a;
+  --muted: #55625a;
+  --line: #cfd6cb;
+  --accent: #a8470f;
+  --accent-fg: #ffffff;
+  --accent-soft: #f6e3d6;
+  --good: #1b7a3d;
+  --good-soft: #dff2e4;
+  --bad: #b42318;
+  --bad-soft: #fbe3e0;
+  --wood: #c99d62;
+  --wood-dark: #a37a42;
+  --pcb: #0f5a30;
+  --pcb-2: #0b4825;
+  --silk: #e8efe6;
+  --lcd: #b9d62a;
+  --lcd-ink: #26310a;
+  --seg-on: #ff3a2a;
+  --seg-off: #3a1010;
+  --key: #1b1f1d;
+  --key-fg: #e8efe6;
+  --f-display: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
+  --f-body: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --f-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1310; --surface: #151d18; --surface-2: #1b251f; --fg: #e4ebe5; --muted: #98a79d; --line: #2b3830;
+    --accent: #f0975c; --accent-fg: #1a0e05; --accent-soft: #3a2616;
+    --good: #5fd08a; --good-soft: #15301f; --bad: #ff8b7d; --bad-soft: #3a1815;
+    --wood: #8c6a3c; --wood-dark: #6d5230; --pcb: #0d4b28; --pcb-2: #093a1f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1310; --surface: #151d18; --surface-2: #1b251f; --fg: #e4ebe5; --muted: #98a79d; --line: #2b3830;
+  --accent: #f0975c; --accent-fg: #1a0e05; --accent-soft: #3a2616;
+  --good: #5fd08a; --good-soft: #15301f; --bad: #ff8b7d; --bad-soft: #3a1815;
+  --wood: #8c6a3c; --wood-dark: #6d5230; --pcb: #0d4b28; --pcb-2: #093a1f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 15px; line-height: 1.5; padding-block: 20px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2, h3 { font-family: var(--f-display); margin: 0; text-wrap: balance; letter-spacing: .01em; }
+.wrap { max-width: 1240px; margin: 0 auto; display: grid; gap: 20px; }
+header.top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 24px; }
+header.top h1 { font-size: 1.7rem; font-weight: 700; }
+header.top p { margin: 0; color: var(--muted); max-width: 62ch; }
+.cols { display: grid; grid-template-columns: minmax(0, 520px) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 960px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.kitcol { display: grid; gap: 16px; position: sticky; top: 12px; min-width: 0; }
+@media (max-width: 960px) { .kitcol { position: static; } }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.panel > h2 { font-size: 1.05rem; margin-bottom: 10px; }
+.label { font-family: var(--f-mono); font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
+/* ---- the kit ---- */
+.kit { background: linear-gradient(135deg, var(--wood), var(--wood-dark)); border-radius: 10px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+.board { background: var(--pcb); background-image: radial-gradient(circle at 20% 15%, rgba(255,255,255,.06), transparent 40%), repeating-linear-gradient(0deg, rgba(0,0,0,.08) 0 1px, transparent 1px 6px); border-radius: 4px; padding: 14px; display: grid; gap: 14px; color: var(--silk); }
+.lcdwrap { background: #151a14; border-radius: 4px; padding: 8px; }
+.lcd { background: var(--lcd); color: var(--lcd-ink); font-family: var(--f-mono); font-weight: 500; font-size: clamp(.78rem, 3.1vw, 1.05rem); line-height: 1.5; padding: 6px 10px; border-radius: 2px; box-shadow: inset 0 0 8px rgba(0,0,0,.35); white-space: pre; overflow: hidden; min-height: 3.3em; }
+.lcd .cur { animation: blink 1s steps(2, start) infinite; }
+@keyframes blink { to { visibility: hidden; } }
+.segs { display: flex; justify-content: center; gap: 4px; background: #130707; border-radius: 4px; padding: 10px 12px; }
+.segs svg { width: clamp(30px, 9vw, 46px); height: auto; }
+.segs svg.gap { margin-left: 14px; }
+.segs rect { fill: var(--seg-off); }
+.segs rect.on { fill: var(--seg-on); filter: drop-shadow(0 0 3px rgba(255,58,42,.7)); }
+.segs g { transform: skewX(-4deg); transform-origin: 25px 45px; }
+.silk { display: flex; justify-content: space-between; font-family: var(--f-mono); font-size: .66rem; letter-spacing: .1em; text-transform: uppercase; opacity: .8; padding: 0 4px; }
+.pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.key { font-family: var(--f-mono); font-weight: 600; font-size: .95rem; background: var(--key); color: var(--key-fg); border: 0; border-radius: 6px; padding: 12px 0; min-height: 44px; cursor: pointer; box-shadow: 0 3px 0 #000, 0 5px 8px rgba(0,0,0,.35); transition: transform .05s, box-shadow .05s; touch-action: manipulation; }
+.key:active, .key.pressed { transform: translateY(3px); box-shadow: 0 0 0 #000; background: #2f3a34; }
+.key.fn { background: #28322d; font-size: .78rem; letter-spacing: .04em; }
+.key.cmd { background: var(--accent); color: var(--accent-fg); font-size: .78rem; letter-spacing: .04em; }
+.keys-extra { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.brand { display: flex; justify-content: space-between; align-items: center; font-family: var(--f-display); font-size: .8rem; opacity: .85; }
+.keyhint { font-size: .8rem; color: var(--muted); margin: 0; }
+.keyhint kbd { font-family: var(--f-mono); font-size: .75rem; background: var(--surface-2); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
+
+/* ---- registers ---- */
+.regs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.reg.w2 { grid-column: span 2; }
+.reg { background: var(--surface-2); border-radius: 6px; padding: 6px 8px; min-width: 0; }
+.reg b { display: block; font-family: var(--f-mono); font-size: .68rem; color: var(--muted); font-weight: 500; letter-spacing: .08em; }
+.reg span { font-family: var(--f-mono); font-size: 1.05rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.flag { font-family: var(--f-mono); font-size: .78rem; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+.flag.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+.status { font-family: var(--f-mono); font-size: .8rem; color: var(--muted); margin-top: 10px; }
+
+/* ---- experiments ---- */
+.tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 14px; scroll-snap-type: x proximity; }
+.tab { flex: 0 0 auto; font-family: var(--f-body); font-weight: 500; font-size: .88rem; border: 1px solid var(--line); background: var(--surface-2); color: var(--fg); border-radius: 999px; padding: 7px 14px; cursor: pointer; scroll-snap-align: start; }
+.tab[aria-selected="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.exp h2 { font-size: 1.35rem; }
+.exp .aim { margin: 4px 0 10px; color: var(--muted); max-width: 70ch; }
+ol.algo { margin: 0 0 14px; padding-left: 20px; display: grid; gap: 2px; max-width: 72ch; }
+.sub { margin-top: 18px; }
+.sub > h3 { font-size: .95rem; margin-bottom: 8px; }
+.inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.field { display: grid; gap: 4px; min-width: 0; }
+.field label { font-size: .82rem; color: var(--muted); }
+.field input { font-family: var(--f-mono); font-size: 1rem; text-transform: uppercase; background: var(--surface-2); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; width: 100%; min-width: 0; }
+.field input:focus-visible, .btn:focus-visible, .key:focus-visible, .tab:focus-visible, .mv input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.field small { font-family: var(--f-mono); font-size: .72rem; color: var(--muted); }
+.field input.bad { border-color: var(--bad); }
+.err { color: var(--bad); font-size: .82rem; min-height: 1.2em; margin: 6px 0 0; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.btn { font-family: var(--f-body); font-weight: 500; font-size: .88rem; border-radius: 6px; padding: 9px 14px; border: 1px solid var(--line); background: var(--surface-2); color: var(--fg); cursor: pointer; min-height: 40px; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+.tbl { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.tblwrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.tbl th { text-align: left; font-family: var(--f-mono); font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 500; padding: 8px 10px; background: var(--surface-2); white-space: nowrap; }
+.tbl td { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; }
+.tbl td.mono, .mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.tbl tr.pc td { background: var(--accent-soft); }
+.tbl tr.pc td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.tbl td.cm { color: var(--muted); }
+.res .ok { color: var(--good); font-weight: 600; }
+.res .no { color: var(--bad); font-weight: 600; }
+.verdict { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: .92rem; }
+.verdict.good { background: var(--good-soft); color: var(--good); }
+.verdict.bad { background: var(--bad-soft); color: var(--bad); }
+.proc { margin: 0; padding-left: 20px; display: grid; gap: 3px; font-size: .9rem; }
+.proc code, .mono-inline { font-family: var(--f-mono); font-size: .82rem; background: var(--surface-2); padding: 0 5px; border-radius: 4px; }
+details.help > summary { cursor: pointer; font-weight: 500; }
+.loaded { font-size: .82rem; margin-left: 8px; font-family: var(--f-mono); }
+.loaded.yes { color: var(--good); }
+.loaded.no { color: var(--muted); }
+
+/* ---- memory ---- */
+.mv { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.mv input { font-family: var(--f-mono); width: 6.2em; text-transform: uppercase; background: var(--surface-2); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px; }
+.dump { font-family: var(--f-mono); font-size: .82rem; font-variant-numeric: tabular-nums; border-collapse: collapse; }
+.dump th { color: var(--muted); font-weight: 500; padding: 2px 6px; text-align: center; }
+.dump td { padding: 2px 6px; text-align: center; border-radius: 3px; }
+.dump td.a { color: var(--muted); text-align: left; padding-right: 10px; }
+.dump td.chg { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.dump td.pcb { outline: 2px solid var(--accent); outline-offset: -2px; }
+#msg { min-height: 1.4em; font-size: .88rem; color: var(--muted); margin: 0; }
+@media (prefers-reduced-motion: reduce) { .lcd .cur { animation: none; } .key { transition: none; } }
+
+.cols { grid-template-columns: minmax(0, 1fr) minmax(0, 340px); }
+@media (max-width: 960px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.screen { background: var(--lcd); color: var(--lcd-ink); font-family: var(--f-mono); font-weight: 500; font-size: clamp(.8rem, 2.7vw, .98rem); line-height: 1.5; padding: 10px 12px; border-radius: 2px; box-shadow: inset 0 0 8px rgba(0,0,0,.35); height: 25em; max-height: 62vh; min-height: 15em; overflow-y: auto; cursor: text; }
+.screen pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.live { display: flex; align-items: baseline; }
+.live span { white-space: pre; }
+.cin { flex: 1; min-width: 4ch; background: transparent; border: 0; outline: 0; color: inherit; font: inherit; padding: 0; margin: 0; text-transform: uppercase; caret-color: var(--lcd-ink); }
+.screen .dim { opacity: .65; }
+.screen .bad { font-weight: 600; }
+.hint { font-size: .8rem; color: var(--muted); margin: 10px 0 0; }
+.hint code, .cmds code { font-family: var(--f-mono); font-size: .82rem; background: var(--surface-2); padding: 0 5px; border-radius: 4px; }
+.cmds { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 12px 0 0; font-size: .9rem; }
+.cmds dt { font-family: var(--f-mono); font-weight: 600; }
+.cmds dd { margin: 0; }
+pre.example { margin: 12px 0 0; padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; font-family: var(--f-mono); font-size: .84rem; line-height: 1.55; overflow-x: auto; }
+details.ref { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details.ref summary { cursor: pointer; font-weight: 600; font-family: var(--f-display); }
+.dump td.pcb { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 560px) { .cmds { grid-template-columns: 1fr; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Dyna-85 simulator</h1>
+      <p>Type monitor commands on the green screen, the same way you do on the kit: A to enter a program, E to enter data, GO to run, D and R to read the results.</p>
+    </div>
+  </header>
+
+  <div class="cols">
+    <section aria-label="Dyna-85 trainer kit">
+      <div class="kit">
+        <div class="board">
+          <div class="lcdwrap"><div class="screen" id="screen"><pre id="out"></pre><div class="live"><span id="pfx"></span><input class="cin" id="cin" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Monitor input"></div></div></div>
+          <div>
+            <div class="segs" id="segs" aria-label="Seven-segment display"></div>
+            <div class="silk" style="margin-top:6px"><span>Address</span><span>Data</span></div>
+          </div>
+          <div class="brand"><span>DYNA-85 · 8085 MONITOR</span><span>USER RAM C000H–FFFFH</span></div>
+        </div>
+      </div>
+      <p class="hint">Click the green screen and type. Commands: <code>A addr</code> <code>E addr</code> <code>GO addr</code> <code>D addr</code> <code>R</code> <code>HELP</code>. <code>Esc</code> leaves A or E mode, <code>&uarr;</code> recalls the previous command.</p>
+    </section>
+
+    <section class="panel" aria-label="CPU registers">
+      <h2>Registers and flags</h2>
+      <div class="regs" id="regs"></div>
+      <div class="flags" id="flags"></div>
+      <div class="status" id="status"></div>
+    </section>
+  </div>
+
+  <section class="panel" aria-label="Memory">
+    <h2>Memory</h2>
+    <div class="mv" id="mv"></div>
+    <div style="overflow-x:auto"><table class="dump" id="dump"></table></div>
+    <p class="hint">Shaded cells changed during the last GO. The outlined cell is the program counter.</p>
+  </section>
+
+  <details class="ref">
+    <summary>Commands and an example</summary>
+    <dl class="cmds">
+      <dt>A addr</dt><dd>Enter a program. The screen shows the address; type one instruction, press Enter, and the next address appears. A blank Enter ends it.</dd>
+      <dt>E addr</dt><dd>Enter data. Type a byte, press the space bar for the next address, press Enter to finish. A space with nothing typed skips that address.</dd>
+      <dt>GO addr</dt><dd>Run from addr. The program stops at <code>RST 1</code> or <code>HLT</code> and the prompt returns.</dd>
+      <dt>D addr [end]</dt><dd>Display memory from addr (32 bytes, or up to end).</dd>
+      <dt>R</dt><dd>Display A, B, C, D, E, H, L, SP, PC and the flags S, Z, AC, P, CY.</dd>
+      <dt>CLR, CLS, HELP</dt><dd>Clear RAM and registers, clear the screen, list the commands.</dd>
+    </dl>
+    <pre class="example">A C000
+LXI H,C500H
+LXI B,C600H
+MVI D,0AH
+MOV A,M
+STAX B
+INX H
+INX B
+DCR D
+JNZ C008H
+RST 1
+(blank Enter)
+E C500
+00 01 02 03 04 05 06 07 08 09 (Enter)
+GO C000
+D C600
+R</pre>
+    <p class="hint">Numbers are hex with an H suffix (<code>0AH</code>); plain digits are decimal. Jumps use addresses, not labels. This example copies 10 bytes from C500H to C600H.</p>
+  </details>
+</div>
+
+<script>
+/* ---------- 8085 CPU core (documented 8080/8085 instruction set) ---------- */
+function makeCPU() {
+  var m = new Uint8Array(65536);
+  var N = ['B', 'C', 'D', 'E', 'H', 'L', 'M', 'A'];
+  var c = { m: m, A: 0, B: 0, C: 0, D: 0, E: 0, H: 0, L: 0, SP: 0xFFFF, PC: 0,
+            S: 0, Z: 0, AC: 0, P: 0, CY: 0, halted: false, count: 0, ramLo: 0xC000, romHit: false };
+
+  function par(v) { v &= 255; v ^= v >> 4; v ^= v >> 2; v ^= v >> 1; return (~v) & 1; }
+  function rd(a) { return m[a & 0xFFFF]; }
+  function wr(a, v) { a &= 0xFFFF; if (a >= c.ramLo) m[a] = v & 255; else c.romHit = true; }
+  function hl() { return (c.H << 8) | c.L; }
+  function getR(i) { return i === 6 ? rd(hl()) : c[N[i]]; }
+  function setR(i, v) { v &= 255; if (i === 6) wr(hl(), v); else c[N[i]] = v; }
+  function szp(v) { c.S = (v >> 7) & 1; c.Z = v === 0 ? 1 : 0; c.P = par(v); }
+  function add(a, b, cin) {
+    var r = a + b + cin;
+    c.AC = ((a & 15) + (b & 15) + cin) > 15 ? 1 : 0;
+    c.CY = r > 255 ? 1 : 0;
+    var v = r & 255; szp(v); return v;
+  }
+  function sub(a, b, bin) {
+    var r = a - b - bin;
+    c.AC = ((a & 15) + ((~b) & 15) + (bin ? 0 : 1)) > 15 ? 1 : 0;
+    c.CY = r < 0 ? 1 : 0;
+    var v = r & 255; szp(v); return v;
+  }
+  function alu(k, b) {
+    switch (k) {
+      case 0: c.A = add(c.A, b, 0); break;
+      case 1: c.A = add(c.A, b, c.CY); break;
+      case 2: c.A = sub(c.A, b, 0); break;
+      case 3: c.A = sub(c.A, b, c.CY); break;
+      case 4: c.A &= b; c.CY = 0; c.AC = 1; szp(c.A); break;
+      case 5: c.A ^= b; c.CY = 0; c.AC = 0; szp(c.A); break;
+      case 6: c.A |= b; c.CY = 0; c.AC = 0; szp(c.A); break;
+      case 7: sub(c.A, b, 0); break;
+    }
+  }
+  function getRP(i) {
+    switch (i) {
+      case 0: return (c.B << 8) | c.C;
+      case 1: return (c.D << 8) | c.E;
+      case 2: return hl();
+      default: return c.SP;
+    }
+  }
+  function setRP(i, v) {
+    v &= 0xFFFF;
+    switch (i) {
+      case 0: c.B = v >> 8; c.C = v & 255; break;
+      case 1: c.D = v >> 8; c.E = v & 255; break;
+      case 2: c.H = v >> 8; c.L = v & 255; break;
+      default: c.SP = v;
+    }
+  }
+  function flagsByte() { return (c.S << 7) | (c.Z << 6) | (c.AC << 4) | (c.P << 2) | 2 | c.CY; }
+  function setFlags(b) { c.S = (b >> 7) & 1; c.Z = (b >> 6) & 1; c.AC = (b >> 4) & 1; c.P = (b >> 2) & 1; c.CY = b & 1; }
+  function push(v) { c.SP = (c.SP - 1) & 0xFFFF; wr(c.SP, v >> 8); c.SP = (c.SP - 1) & 0xFFFF; wr(c.SP, v & 255); }
+  function pop() { var lo = rd(c.SP); c.SP = (c.SP + 1) & 0xFFFF; var hi = rd(c.SP); c.SP = (c.SP + 1) & 0xFFFF; return (hi << 8) | lo; }
+  function cond(n) {
+    switch (n) {
+      case 0: return !c.Z; case 1: return !!c.Z;
+      case 2: return !c.CY; case 3: return !!c.CY;
+      case 4: return !c.P; case 5: return !!c.P;
+      case 6: return !c.S; default: return !!c.S;
+    }
+  }
+  function fetch8() { var v = rd(c.PC); c.PC = (c.PC + 1) & 0xFFFF; return v; }
+  function fetch16() { var lo = fetch8(); var hi = fetch8(); return (hi << 8) | lo; }
+
+  c.step = function () {
+    if (c.halted) return false;
+    var op = fetch8();
+    var i, t, r, v;
+    if (op === 0x76) { c.halted = true; c.count++; return false; }
+    if (op >= 0x40 && op <= 0x7F) { setR((op >> 3) & 7, getR(op & 7)); }
+    else if (op >= 0x80 && op <= 0xBF) { alu((op >> 3) & 7, getR(op & 7)); }
+    else if ((op & 0xC7) === 0x06) { setR((op >> 3) & 7, fetch8()); }
+    else if ((op & 0xC7) === 0x04) {
+      i = (op >> 3) & 7; v = getR(i); c.AC = ((v & 15) + 1) > 15 ? 1 : 0; v = (v + 1) & 255; szp(v); setR(i, v);
+    }
+    else if ((op & 0xC7) === 0x05) {
+      i = (op >> 3) & 7; v = getR(i); c.AC = (v & 15) !== 0 ? 1 : 0; v = (v - 1) & 255; szp(v); setR(i, v);
+    }
+    else if ((op & 0xCF) === 0x01) { setRP((op >> 4) & 3, fetch16()); }
+    else if ((op & 0xCF) === 0x03) { i = (op >> 4) & 3; setRP(i, getRP(i) + 1); }
+    else if ((op & 0xCF) === 0x0B) { i = (op >> 4) & 3; setRP(i, getRP(i) - 1); }
+    else if ((op & 0xCF) === 0x09) { r = hl() + getRP((op >> 4) & 3); c.CY = r > 0xFFFF ? 1 : 0; setRP(2, r); }
+    else if (op === 0x02) wr(getRP(0), c.A);
+    else if (op === 0x12) wr(getRP(1), c.A);
+    else if (op === 0x0A) c.A = rd(getRP(0));
+    else if (op === 0x1A) c.A = rd(getRP(1));
+    else if (op === 0x22) { t = fetch16(); wr(t, c.L); wr(t + 1, c.H); }
+    else if (op === 0x2A) { t = fetch16(); c.L = rd(t); c.H = rd(t + 1); }
+    else if (op === 0x32) { wr(fetch16(), c.A); }
+    else if (op === 0x3A) { c.A = rd(fetch16()); }
+    else if (op === 0xEB) { t = c.D; c.D = c.H; c.H = t; t = c.E; c.E = c.L; c.L = t; }
+    else if (op === 0x27) {
+      var a = c.A, adj = 0, cy = c.CY;
+      if ((a & 15) > 9 || c.AC) adj |= 6;
+      if (a > 0x99 || c.CY) { adj |= 0x60; cy = 1; }
+      c.AC = ((a & 15) + (adj & 15)) > 15 ? 1 : 0;
+      c.A = (a + adj) & 255; c.CY = cy; szp(c.A);
+    }
+    else if (op === 0x2F) c.A = (~c.A) & 255;
+    else if (op === 0x37) c.CY = 1;
+    else if (op === 0x3F) c.CY = c.CY ? 0 : 1;
+    else if (op === 0x07) { c.CY = c.A >> 7; c.A = ((c.A << 1) | c.CY) & 255; }
+    else if (op === 0x0F) { c.CY = c.A & 1; c.A = (c.A >> 1) | (c.CY << 7); }
+    else if (op === 0x17) { t = c.CY; c.CY = c.A >> 7; c.A = ((c.A << 1) | t) & 255; }
+    else if (op === 0x1F) { t = c.CY; c.CY = c.A & 1; c.A = (c.A >> 1) | (t << 7); }
+    else if ((op & 0xC7) === 0xC6) { alu((op >> 3) & 7, fetch8()); }
+    else if (op === 0xC3) { c.PC = fetch16(); }
+    else if ((op & 0xC7) === 0xC2) { t = fetch16(); if (cond((op >> 3) & 7)) c.PC = t; }
+    else if (op === 0xCD) { t = fetch16(); push(c.PC); c.PC = t; }
+    else if ((op & 0xC7) === 0xC4) { t = fetch16(); if (cond((op >> 3) & 7)) { push(c.PC); c.PC = t; } }
+    else if (op === 0xC9) { c.PC = pop(); }
+    else if ((op & 0xC7) === 0xC0) { if (cond((op >> 3) & 7)) c.PC = pop(); }
+    else if ((op & 0xCF) === 0xC5) {
+      i = (op >> 4) & 3; push(i === 3 ? (c.A << 8) | flagsByte() : getRP(i));
+    }
+    else if ((op & 0xCF) === 0xC1) {
+      i = (op >> 4) & 3; t = pop();
+      if (i === 3) { c.A = t >> 8; setFlags(t & 255); } else setRP(i, t);
+    }
+    else if ((op & 0xC7) === 0xC7) { push(c.PC); c.PC = op & 0x38; }
+    else if (op === 0xE9) c.PC = hl();
+    else if (op === 0xF9) c.SP = hl();
+    else if (op === 0xE3) { t = rd(c.SP) | (rd(c.SP + 1) << 8); wr(c.SP, c.L); wr(c.SP + 1, c.H); c.L = t & 255; c.H = t >> 8; }
+    else if (op === 0xDB) { fetch8(); c.A = 0; }
+    else if (op === 0xD3) { fetch8(); }
+    /* NOP, EI, DI, RIM, SIM and unused opcodes do nothing */
+    c.count++;
+    return true;
+  };
+
+  c.run = function (max) {
+    var n = 0;
+    while (!c.halted && n < max) { c.step(); n++; }
+    return c.halted ? 'halt' : 'limit';
+  };
+  c.resetRegs = function () {
+    c.A = c.B = c.C = c.D = c.E = c.H = c.L = 0;
+    c.S = c.Z = c.AC = c.P = c.CY = 0;
+    c.SP = 0xFFFF; c.PC = 0; c.halted = false; c.count = 0; c.romHit = false;
+  };
+  return c;
+}
+
+/* ---------- 8085 assembler ---------- */
+function hx(v, n) { var s = (v >>> 0).toString(16).toUpperCase(); while (s.length < n) s = '0' + s; return s; }
+
+var A_REG = { B: 0, C: 1, D: 2, E: 3, H: 4, L: 5, M: 6, A: 7 };
+var A_RP = { B: 0, D: 1, H: 2, SP: 3 };
+var A_RPP = { B: 0, D: 1, H: 2, PSW: 3 };
+var A_ALU = { ADD: 0x80, ADC: 0x88, SUB: 0x90, SBB: 0x98, ANA: 0xA0, XRA: 0xA8, ORA: 0xB0, CMP: 0xB8 };
+var A_ALUI = { ADI: 0xC6, ACI: 0xCE, SUI: 0xD6, SBI: 0xDE, ANI: 0xE6, XRI: 0xEE, ORI: 0xF6, CPI: 0xFE, IN: 0xDB, OUT: 0xD3 };
+var A_NOARG = { NOP: 0x00, HLT: 0x76, XCHG: 0xEB, DAA: 0x27, CMA: 0x2F, STC: 0x37, CMC: 0x3F, RLC: 0x07, RRC: 0x0F, RAL: 0x17, RAR: 0x1F,
+  PCHL: 0xE9, SPHL: 0xF9, XTHL: 0xE3, EI: 0xFB, DI: 0xF3, RIM: 0x20, SIM: 0x30, RET: 0xC9,
+  RNZ: 0xC0, RZ: 0xC8, RNC: 0xD0, RC: 0xD8, RPO: 0xE0, RPE: 0xE8, RP: 0xF0, RM: 0xF8 };
+var A_ABS = { LDA: 0x3A, STA: 0x32, LHLD: 0x2A, SHLD: 0x22, JMP: 0xC3, CALL: 0xCD,
+  JNZ: 0xC2, JZ: 0xCA, JNC: 0xD2, JC: 0xDA, JPO: 0xE2, JPE: 0xEA, JP: 0xF2, JM: 0xFA,
+  CNZ: 0xC4, CZ: 0xCC, CNC: 0xD4, CC: 0xDC, CPO: 0xE4, CPE: 0xEC, CP: 0xF4, CM: 0xFC };
+
+function splitArgs(s) {
+  var out = [], cur = '', q = false;
+  for (var i = 0; i < s.length; i++) {
+    var ch = s[i];
+    if (ch === "'") q = !q;
+    if (ch === ',' && !q) { out.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  if (cur.trim() !== '' || out.length) out.push(cur.trim());
+  return out;
+}
+
+function evalExpr(s, resolve) {
+  s = s.trim();
+  if (!s) throw new Error('A value is missing');
+  var toks = s.replace(/\s+/g, '').match(/[+-]?[^+-]+/g);
+  if (!toks || toks.join('') !== s.replace(/\s+/g, '')) throw new Error("Cannot read the value '" + s + "'");
+  var total = 0;
+  toks.forEach(function (t) {
+    var sign = 1;
+    if (t[0] === '+') t = t.slice(1); else if (t[0] === '-') { sign = -1; t = t.slice(1); }
+    var v;
+    if (/^'.'$/.test(t)) v = t.charCodeAt(1);
+    else if (/^0x[0-9a-f]+$/i.test(t)) v = parseInt(t.slice(2), 16);
+    else if (/^[0-9a-f]+h$/i.test(t)) v = parseInt(t.slice(0, -1), 16);
+    else if (/^[0-9]+$/.test(t)) v = parseInt(t, 10);
+    else if (t === '$' || /^[a-z_][a-z0-9_]*$/i.test(t)) v = resolve(t.toUpperCase());
+    else throw new Error("Cannot read the value '" + t + "'");
+    total += sign * v;
+  });
+  return total;
+}
+
+function assemble(src, startAddr) {
+  var errors = [], items = [], labels = {}, addr = startAddr & 0xFFFF;
+  var lines = src.split(/\r?\n/);
+  function fail(ln, msg) { errors.push({ line: ln, msg: msg }); }
+
+  function encode(it, resolve) {
+    var op = it.op, a = it.args, n = a.length;
+    function need(k) { if (n !== k) throw new Error(op + ' needs ' + k + ' operand' + (k === 1 ? '' : 's') + (k === 0 ? '' : ' (found ' + n + ')')); }
+    function reg(x) { var r = A_REG[x.toUpperCase()]; if (r === undefined) throw new Error("'" + x + "' is not a register (use A, B, C, D, E, H, L or M)"); return r; }
+    function rp(x, tbl, names) { var r = tbl[x.toUpperCase()]; if (r === undefined) throw new Error("'" + x + "' is not a register pair (use " + names + ')'); return r; }
+    function d8(x) { var v = evalExpr(x, resolve); if (v < -128 || v > 255) throw new Error('Value ' + x + ' does not fit in 8 bits (00H to FFH)'); return v & 255; }
+    function d16(x) { var v = evalExpr(x, resolve); if (v < -32768 || v > 65535) throw new Error('Value ' + x + ' does not fit in 16 bits (0000H to FFFFH)'); return v & 0xFFFF; }
+    if (A_NOARG[op] !== undefined) { need(0); return [A_NOARG[op]]; }
+    if (A_ALU[op] !== undefined) { need(1); return [A_ALU[op] | reg(a[0])]; }
+    if (A_ALUI[op] !== undefined) { need(1); return [A_ALUI[op], d8(a[0])]; }
+    if (A_ABS[op] !== undefined) { need(1); var v = d16(a[0]); return [A_ABS[op], v & 255, v >> 8]; }
+    switch (op) {
+      case 'MOV': need(2); var d = reg(a[0]), s = reg(a[1]); if (d === 6 && s === 6) throw new Error('MOV M,M is not valid (that code is HLT)'); return [0x40 | (d << 3) | s];
+      case 'MVI': need(2); return [0x06 | (reg(a[0]) << 3), d8(a[1])];
+      case 'INR': need(1); return [0x04 | (reg(a[0]) << 3)];
+      case 'DCR': need(1); return [0x05 | (reg(a[0]) << 3)];
+      case 'LXI': need(2); var p = rp(a[0], A_RP, 'B, D, H or SP'), w = d16(a[1]); return [0x01 | (p << 4), w & 255, w >> 8];
+      case 'INX': need(1); return [0x03 | (rp(a[0], A_RP, 'B, D, H or SP') << 4)];
+      case 'DCX': need(1); return [0x0B | (rp(a[0], A_RP, 'B, D, H or SP') << 4)];
+      case 'DAD': need(1); return [0x09 | (rp(a[0], A_RP, 'B, D, H or SP') << 4)];
+      case 'PUSH': need(1); return [0xC5 | (rp(a[0], A_RPP, 'B, D, H or PSW') << 4)];
+      case 'POP': need(1); return [0xC1 | (rp(a[0], A_RPP, 'B, D, H or PSW') << 4)];
+      case 'LDAX': need(1); var l = a[0].toUpperCase(); if (l !== 'B' && l !== 'D') throw new Error('LDAX takes B or D'); return [l === 'B' ? 0x0A : 0x1A];
+      case 'STAX': need(1); var t = a[0].toUpperCase(); if (t !== 'B' && t !== 'D') throw new Error('STAX takes B or D'); return [t === 'B' ? 0x02 : 0x12];
+      case 'RST': need(1); var k = evalExpr(a[0], resolve); if (k < 0 || k > 7) throw new Error('RST takes 0 to 7'); return [0xC7 | (k << 3)];
+      case 'DB': if (!n) throw new Error('DB needs at least one value'); var out = [];
+        a.forEach(function (x) { var m = /^'(.*)'$/.exec(x); if (m && m[1].length !== 1) { for (var i = 0; i < m[1].length; i++) out.push(m[1].charCodeAt(i)); } else out.push(d8(x)); });
+        return out;
+      case 'DW': if (!n) throw new Error('DW needs at least one value'); var o2 = [];
+        a.forEach(function (x) { var w2 = d16(x); o2.push(w2 & 255, w2 >> 8); }); return o2;
+    }
+    throw new Error("Unknown instruction '" + op + "'");
+  }
+
+  /* pass 1: addresses and labels */
+  lines.forEach(function (raw, idx) {
+    var ln = idx + 1, s = raw.replace(/;.*$/, '').trim();
+    var m;
+    while ((m = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$/.exec(s))) {
+      var name = m[1].toUpperCase();
+      if (labels[name] !== undefined) fail(ln, "Label '" + m[1] + "' is defined twice");
+      labels[name] = addr; s = m[2].trim();
+    }
+    if (!s) return;
+    var p = /^(\S+)\s*(.*)$/.exec(s), op = p[1].toUpperCase(), args = splitArgs(p[2]);
+    if (op === 'END') return;
+    var it = { ln: ln, addr: addr, op: op, args: args, text: s, bytes: [] };
+    if (op === 'ORG') {
+      try {
+        if (args.length !== 1) throw new Error('ORG needs one address');
+        addr = evalExpr(args[0], function () { throw new Error('ORG needs a number, not a label'); }) & 0xFFFF;
+        it.addr = addr; it.org = true;
+      } catch (e) { fail(ln, e.message); }
+      items.push(it); return;
+    }
+    try { it.bytes = encode(it, function (nm) { return nm === '$' ? addr : (labels[nm] !== undefined ? labels[nm] : 0); }); }
+    catch (e) { it.bytes = []; it.pend = true; }
+    it.size = it.bytes.length || 1;
+    if (A_ABS[op] !== undefined) it.size = 3;
+    items.push(it);
+    addr += it.bytes.length ? it.bytes.length : 0;
+    if (!it.bytes.length) { it.deferred = true; }
+  });
+
+  /* pass 2 needs correct sizes even for lines that failed pass 1 for a forward label; recompute addresses */
+  addr = startAddr & 0xFFFF;
+  var pos = {};
+  var cursor = startAddr & 0xFFFF;
+  items.forEach(function (it) {
+    if (it.org) { cursor = it.addr; return; }
+    it.addr = cursor;
+    cursor += it.bytes.length;
+  });
+
+  var image = [];
+  items.forEach(function (it) {
+    if (it.org) return;
+    try {
+      it.bytes = encode(it, function (nm) {
+        if (nm === '$') return it.addr;
+        if (labels[nm] === undefined) throw new Error("Unknown label '" + nm + "'");
+        return labels[nm];
+      });
+      if (it.addr < 0xC000) throw new Error('Address ' + hx(it.addr, 4) + 'H is ROM. Put code in RAM, C000H and above');
+      if (it.addr + it.bytes.length > 0x10000) throw new Error('The program runs past FFFFH');
+      it.bytes.forEach(function (b, i) { image.push([it.addr + i, b]); });
+    } catch (e) { fail(it.ln, e.message); it.bytes = []; it.err = true; }
+  });
+  errors.sort(function (x, y) { return x.line - y.line; });
+  var real = items.filter(function (i) { return !i.org; });
+  return { ok: errors.length === 0, errors: errors, items: items, image: image, labels: labels,
+           first: real.length ? real[0].addr : (startAddr & 0xFFFF) };
+}
+
+function parseHexList(s) {
+  var t = String(s).trim().split(/[\s,]+/).filter(Boolean), out = [];
+  for (var i = 0; i < t.length; i++) { if (!/^[0-9a-fA-F]{1,2}$/.test(t[i])) return null; out.push(parseInt(t[i], 16)); }
+  return out;
+}
+
+/* ---------- DYNA_85> monitor ---------- */
+(function () {
+  var $ = function (s) { return document.querySelector(s); };
+  var hex2 = function (v) { return hx(v & 255, 2); };
+  var hex4 = function (v) { return hx(v & 0xFFFF, 4); };
+  var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+
+  var cpu = makeCPU();
+  var snap = cpu.m.slice();
+  var T = { mode: 'cmd', lines: [], addr: 0, start: 0, data: [], hist: [], hi: 0 };
+  var mv = { base: 0xC500 };
+  var out = $('#out'), pfx = $('#pfx'), cin = $('#cin'), screen = $('#screen');
+
+  /* ---- persistence of RAM (per viewer, optional) ---- */
+  var KEY = 'dyna85-ram-v1';
+  function saveRam() {
+    try {
+      var runs = [], i = cpu.ramLo, m = cpu.m;
+      while (i < 65536) {
+        if (m[i] === 0) { i++; continue; }
+        var s = i, h = '';
+        while (i < 65536 && (m[i] !== 0 || (i + 1 < 65536 && m[i + 1] !== 0))) { h += hex2(m[i]); i++; }
+        runs.push([s, h]);
+      }
+      localStorage.setItem(KEY, JSON.stringify(runs));
+    } catch (e) { /* storage unavailable */ }
+  }
+  function loadRam() {
+    try {
+      var runs = JSON.parse(localStorage.getItem(KEY) || '[]');
+      runs.forEach(function (r) { for (var k = 0; k < r[1].length; k += 2) { var a = r[0] + k / 2; if (a >= cpu.ramLo && a < 65536) cpu.m[a] = parseInt(r[1].substr(k, 2), 16); } });
+      return runs.length > 0;
+    } catch (e) { return false; }
+  }
+
+  /* ---- seven-segment "SErIAL" ---- */
+  var G = { 'S': 'acdfg', 'E': 'adefg', 'R': 'eg', 'I': 'bc', 'A': 'abcefg', 'L': 'def' };
+  var RECT = { a: [9, 3, 32, 7], g: [9, 41, 32, 7], d: [9, 79, 32, 7], f: [2, 10, 7, 32], b: [41, 10, 7, 32], e: [2, 48, 7, 32], c: [41, 48, 7, 32] };
+  var NS = 'http://www.w3.org/2000/svg';
+  (function () {
+    var word = 'SERIAL';
+    for (var d = 0; d < 6; d++) {
+      var svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 50 90');
+      if (d === 4) svg.setAttribute('class', 'gap');
+      var g = document.createElementNS(NS, 'g');
+      Object.keys(RECT).forEach(function (k) {
+        var r = document.createElementNS(NS, 'rect');
+        r.setAttribute('x', RECT[k][0]); r.setAttribute('y', RECT[k][1]); r.setAttribute('width', RECT[k][2]); r.setAttribute('height', RECT[k][3]); r.setAttribute('rx', 2);
+        if ((G[word[d]] || '').indexOf(k) >= 0) r.setAttribute('class', 'on');
+        g.appendChild(r);
+      });
+      svg.appendChild(g); $('#segs').appendChild(svg);
+    }
+  })();
+
+  /* ---- terminal ---- */
+  function print(s) { T.lines.push(String(s)); if (T.lines.length > 800) T.lines.shift(); }
+  function prefix() {
+    if (T.mode === 'asm') return hex4(T.addr) + ': ';
+    if (T.mode === 'data') return hex4(T.start) + ':' + T.data.map(function (v) { return v === null ? '--' : hex2(v); }).join(',') + (T.data.length ? ',' : '');
+    return 'DYNA_85>';
+  }
+  function render() {
+    out.innerHTML = T.lines.map(esc).join('\n') + (T.lines.length ? '\n' : '');
+    pfx.textContent = prefix();
+    cin.maxLength = T.mode === 'data' ? 2 : 60;
+    screen.scrollTop = screen.scrollHeight;
+  }
+  function side() { renderRegs(); renderMem(); }
+  function frozen(text) { print(prefix() + text); }
+
+  function parseAddr(t) {
+    if (!t) return null;
+    t = t.replace(/H$/, '');
+    return /^[0-9A-F]{1,4}$/.test(t) ? parseInt(t, 16) : null;
+  }
+  function usage(msg) { print('  ' + msg); }
+
+  function execute(addr) {
+    snap = cpu.m.slice();
+    cpu.halted = false; cpu.PC = addr; cpu.count = 0; cpu.romHit = false;
+    var why = '', endAt = addr, n = 0;
+    while (n < 2000000) {
+      if (cpu.PC < cpu.ramLo) { why = 'rom'; break; }
+      if (cpu.m[cpu.PC] === 0xCF) { endAt = cpu.PC; cpu.PC = (cpu.PC + 1) & 0xFFFF; cpu.count++; why = 'rst1'; break; }
+      cpu.step(); n++;
+      if (cpu.halted) { endAt = (cpu.PC - 1) & 0xFFFF; why = 'hlt'; break; }
+    }
+    if (!why) why = 'limit';
+    if (why === 'rst1') print('Program ended at RST 1 (' + hex4(endAt) + 'H). ' + cpu.count + ' instructions executed.');
+    else if (why === 'hlt') print('Program ended at HLT (' + hex4(endAt) + 'H). ' + cpu.count + ' instructions executed.');
+    else if (why === 'rom') print('Stopped: the program counter left RAM (PC=' + hex4(cpu.PC) + 'H). Check your jump addresses.');
+    else print('Stopped after 2,000,000 instructions without reaching RST 1 or HLT. Check for an endless loop.');
+    if (cpu.romHit) print('Note: writes below C000H are ROM and were ignored.');
+  }
+
+  function help() {
+    ['A addr        enter program (one instruction per line, blank Enter ends)',
+     'E addr        enter data (space bar = next byte, Enter ends)',
+     'GO addr       run from addr until RST 1 or HLT',
+     'D addr [end]  display memory',
+     'R             display registers and flags',
+     'CLR           clear RAM and registers',
+     'CLS           clear the screen'].forEach(print);
+  }
+
+  function runCommand(line) {
+    var tk = line.trim().toUpperCase().split(/\s+/).filter(Boolean);
+    if (!tk.length) return;
+    var c = tk[0], a = parseAddr(tk[1]);
+    if (c === 'A') {
+      if (a === null) return usage('Usage: A <address>   for example  A C000');
+      if (a < cpu.ramLo) return usage('Address ' + hex4(a) + 'H is ROM. User RAM is C000H to FFFFH.');
+      T.mode = 'asm'; T.addr = a; return;
+    }
+    if (c === 'E') {
+      if (a === null) return usage('Usage: E <address>   for example  E C500');
+      if (a < cpu.ramLo) return usage('Address ' + hex4(a) + 'H is ROM. User RAM is C000H to FFFFH.');
+      T.mode = 'data'; T.start = a; T.data = []; return;
+    }
+    if (c === 'GO' || c === 'G') {
+      if (a === null) return usage('Usage: GO <address>   for example  GO C000');
+      execute(a); return;
+    }
+    if (c === 'D') {
+      if (a === null) return usage('Usage: D <address> [end]   for example  D C500');
+      var end = tk[2] ? parseAddr(tk[2]) : (a + 31) & 0xFFFF;
+      if (end === null || end < a) return usage('The end address must be at or after the start address.');
+      if (end - a > 255) end = a + 255;
+      for (var p = a; p <= end; p += 8) {
+        var row = hex4(p) + ':';
+        for (var q = p; q < p + 8 && q <= end; q++) row += ' ' + hex2(cpu.m[q]);
+        print(row);
+      }
+      mv.base = a & 0xFFF0; return;
+    }
+    if (c === 'R') {
+      print('A=' + hex2(cpu.A) + ' B=' + hex2(cpu.B) + ' C=' + hex2(cpu.C) + ' D=' + hex2(cpu.D) + ' E=' + hex2(cpu.E) + ' H=' + hex2(cpu.H) + ' L=' + hex2(cpu.L));
+      print('SP=' + hex4(cpu.SP) + ' PC=' + hex4(cpu.PC));
+      print('S=' + cpu.S + ' Z=' + cpu.Z + ' AC=' + cpu.AC + ' P=' + cpu.P + ' CY=' + cpu.CY);
+      return;
+    }
+    if (c === 'CLR') { cpu.m.fill(0, cpu.ramLo); cpu.resetRegs(); snap = cpu.m.slice(); print('RAM and registers cleared.'); return; }
+    if (c === 'CLS') { T.lines = []; return; }
+    if (c === 'HELP' || c === '?') { help(); return; }
+    usage("Unknown command '" + tk[0] + "'. Type HELP.");
+  }
+
+  function asmLine(text) {
+    if (/^\s*[A-Za-z_][A-Za-z0-9_]*\s*:/.test(text) || /^\s*ORG\b/i.test(text)) { frozen(text); print('  Error: type the instruction only. Use addresses, not labels.'); return; }
+    var r = assemble(text, T.addr);
+    if (!r.ok) { frozen(text); print('  Error: ' + r.errors[0].msg); return; }
+    var items = r.items.filter(function (i) { return !i.org; });
+    if (items.length !== 1) { frozen(text); print('  Error: enter one instruction per line.'); return; }
+    var bytes = items[0].bytes;
+    bytes.forEach(function (b, i) { cpu.m[T.addr + i] = b; });
+    var bs = bytes.map(hex2).join(' ');
+    while (bs.length < 8) bs += ' ';
+    print(hex4(T.addr) + '  ' + bs + '  ' + text.trim().toUpperCase());
+    T.addr = (T.addr + bytes.length) & 0xFFFF;
+  }
+
+  function commitByte(v) {
+    var a = (T.start + T.data.length) & 0xFFFF;
+    if (v !== null) {
+      if (a < cpu.ramLo) { frozen(''); print('  Address ' + hex4(a) + 'H is ROM. Nothing written there.'); T.mode = 'cmd'; return false; }
+      cpu.m[a] = v;
+    }
+    T.data.push(v);
+    return true;
+  }
+
+  function onEnter() {
+    var text = cin.value;
+    cin.value = '';
+    if (T.mode === 'cmd') {
+      print('DYNA_85>' + text.toUpperCase());
+      if (text.trim()) { T.hist.push(text.trim()); T.hi = T.hist.length; }
+      runCommand(text);
+    } else if (T.mode === 'asm') {
+      if (!text.trim()) { frozen(''); T.mode = 'cmd'; }
+      else asmLine(text);
+    } else if (T.mode === 'data') {
+      var v = text === '' ? undefined : parseInt(text, 16);
+      var ok = true;
+      if (v !== undefined) ok = commitByte(v);
+      if (ok) { frozen(''); T.mode = 'cmd'; }
+    }
+    render(); side(); saveRam();
+  }
+
+  cin.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); onEnter(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); if (T.mode !== 'cmd') { frozen(cin.value); print('  (cancelled)'); cin.value = ''; T.mode = 'cmd'; render(); } return; }
+    if (T.mode === 'data' && e.key === ' ') {
+      e.preventDefault();
+      var v = cin.value === '' ? null : parseInt(cin.value, 16);
+      cin.value = '';
+      if (commitByte(v)) { render(); side(); saveRam(); } else render();
+      return;
+    }
+    if (T.mode === 'cmd' && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && T.hist.length) {
+      e.preventDefault();
+      T.hi = Math.max(0, Math.min(T.hist.length, T.hi + (e.key === 'ArrowUp' ? -1 : 1)));
+      cin.value = T.hist[T.hi] || '';
+    }
+  });
+  cin.addEventListener('input', function () {
+    if (T.mode === 'data') cin.value = cin.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 2).toUpperCase();
+  });
+  screen.addEventListener('click', function () { if (!getSelection().toString()) cin.focus(); });
+
+  /* ---- registers ---- */
+  function renderRegs() {
+    var hl = (cpu.H << 8) | cpu.L;
+    var items = [['A', hex2(cpu.A)], ['B', hex2(cpu.B)], ['C', hex2(cpu.C)], ['D', hex2(cpu.D)], ['E', hex2(cpu.E)], ['H', hex2(cpu.H)], ['L', hex2(cpu.L)], ['M', hex2(cpu.m[hl])], ['SP', hex4(cpu.SP), 1], ['PC', hex4(cpu.PC), 1]];
+    $('#regs').innerHTML = items.map(function (x) { return '<div class="reg' + (x[2] ? ' w2' : '') + '"><b>' + x[0] + '</b><span>' + x[1] + 'H</span></div>'; }).join('');
+    var f = [['S', cpu.S], ['Z', cpu.Z], ['AC', cpu.AC], ['P', cpu.P], ['CY', cpu.CY]];
+    $('#flags').innerHTML = f.map(function (x) { return '<span class="flag' + (x[1] ? ' on' : '') + '">' + x[0] + ' ' + x[1] + '</span>'; }).join('');
+    $('#status').textContent = 'instructions in last run: ' + cpu.count + '  ·  M = byte at HL';
+  }
+
+  /* ---- memory dump ---- */
+  function renderMem() {
+    var h = '<tr><th></th>';
+    for (var i = 0; i < 16; i++) h += '<th>' + i.toString(16).toUpperCase() + '</th>';
+    h += '</tr>';
+    for (var r = 0; r < 8; r++) {
+      var base = (mv.base + r * 16) & 0xFFFF;
+      h += '<tr><td class="a">' + hex4(base) + '</td>';
+      for (var c = 0; c < 16; c++) {
+        var a = (base + c) & 0xFFFF, cls = [];
+        if (cpu.m[a] !== snap[a]) cls.push('chg');
+        if (a === cpu.PC && cpu.count > 0) cls.push('pcb');
+        h += '<td' + (cls.length ? ' class="' + cls.join(' ') + '"' : '') + '>' + hex2(cpu.m[a]) + '</td>';
+      }
+      h += '</tr>';
+    }
+    $('#dump').innerHTML = h;
+    var inp = $('#mvaddr'); if (inp && document.activeElement !== inp) inp.value = hex4(mv.base);
+  }
+  (function buildMemControls() {
+    var el = $('#mv');
+    el.innerHTML = '<label class="label" for="mvaddr">From</label><input id="mvaddr" type="text" maxlength="4" autocomplete="off" spellcheck="false" aria-label="Start address in hex">' +
+      '<button class="btn" type="button" data-go="C000">C000</button><button class="btn" type="button" data-go="C500">C500</button><button class="btn" type="button" data-go="C600">C600</button>' +
+      '<button class="btn" type="button" data-pg="-1" aria-label="Previous 128 bytes">&#8249;</button><button class="btn" type="button" data-pg="1" aria-label="Next 128 bytes">&#8250;</button>';
+    var inp = $('#mvaddr');
+    function go() { if (/^[0-9a-f]{1,4}$/i.test(inp.value)) { mv.base = parseInt(inp.value, 16) & 0xFFF0; renderMem(); } }
+    inp.addEventListener('change', go);
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { go(); inp.blur(); } });
+    el.addEventListener('click', function (ev) {
+      var b = ev.target.closest('button'); if (!b) return;
+      if (b.dataset.go) { mv.base = parseInt(b.dataset.go, 16); renderMem(); }
+      else if (b.dataset.pg) { mv.base = (mv.base + 128 * parseInt(b.dataset.pg, 10)) & 0xFFF0; renderMem(); }
+    });
+  })();
+
+  /* ---- start ---- */
+  var restored = loadRam();
+  snap = cpu.m.slice();
+  print('DYNA-85 8085 MONITOR');
+  print(restored ? 'Memory restored from your last visit. Type CLR to clear it.' : 'RAM is C000H to FFFFH. Type HELP for commands.');
+  render(); side();
+  cin.focus({ preventScroll: true });
+})();
+
+</script>
+
+</body></html>
